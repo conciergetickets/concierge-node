@@ -21,7 +21,7 @@ test("tickets.list sends auth, UA and query", async () => {
   assert.deepEqual(r, { tickets: [{ id: "t1" }], total: 1 });
   assert.equal(m.calls[0].url, "http://x.test/api/v1/ext/123/tickets?status=OPEN&limit=5&offset=10");
   assert.equal(m.calls[0].init.headers.Authorization, "Bearer conc_test");
-  assert.match(m.calls[0].init.headers["User-Agent"], /^concierge-node\/0\.1\.0$/);
+  assert.match(m.calls[0].init.headers["User-Agent"], /^concierge-node\/0\.2\.0$/);
 });
 
 test("tickets.iterate pages by offset until total", async () => {
@@ -134,4 +134,21 @@ test("webhooks: verify, tolerance, tamper", () => {
 test("CJS build loads", () => {
   const { Concierge: C } = createRequire(import.meta.url)("../dist/index.cjs");
   assert.equal(typeof C, "function");
+});
+
+test("account: cpat_ auth on dashboard routes, tokens, raw + guild request", async () => {
+  const m = mockFetch(({ url }) => (url.endsWith("/tokens/k1") ? new Response(null, { status: 204 }) : json({ ok: 1 })));
+  const c = new Concierge({ accountToken: "cpat_x", baseUrl: "http://x.test", fetch: m.fn });
+  await c.account.me();
+  await c.account.tokens.create("ci");
+  await c.account.tokens.revoke("k1");
+  await c.account.request("GET", "/guilds/9/panels", undefined, { a: 1 });
+  await c.account.guild("9").request("PATCH", "/panels/p1", { x: 1 });
+  assert.deepEqual(m.calls.map((x) => `${x.init.method} ${x.url}`), [
+    "GET http://x.test/api/v1/auth/me", "POST http://x.test/api/v1/auth/tokens", "DELETE http://x.test/api/v1/auth/tokens/k1",
+    "GET http://x.test/api/v1/guilds/9/panels?a=1", "PATCH http://x.test/api/v1/guilds/9/panels/p1"]);
+  assert.equal(m.calls[0].init.headers.Authorization, "Bearer cpat_x");
+  assert.deepEqual(m.calls[1].body, { name: "ci" });
+  assert.throws(() => c.account.guild(), /guildId/);
+  await assert.rejects(client(m.fn).account.me(), /accountToken is required/);
 });

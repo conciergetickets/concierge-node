@@ -46,6 +46,19 @@ client.csat.summary() -> { average, count, distribution } / responses({ limit, m
 
 Model types (`Ticket`, `Agent`, `KBArticle`, ...) are generated from the OpenAPI spec and exported from the package. `tickets.list` pages with `limit`/`offset` and `tickets.iterate` walks every page for you; the other list endpoints take only `limit`. Note: `tickets.list` and `csat.summary` follow the server's actual responses, which differ from the published openapi.json.
 
+## Account token (full account access)
+
+An account token (`cpat_...`, created in the dashboard or via `account.tokens.create`) acts as you on every dashboard route across all servers you manage. It is only used for `account.*` calls; never for the `/ext` REST API.
+
+```ts
+const c = new Concierge({ accountToken: process.env.CONCIERGE_ACCOUNT_TOKEN, guildId: "123" });
+await c.account.me();
+await c.account.guilds();
+const { token } = await c.account.tokens.create("ci"); // shown once
+await c.account.request("GET", "/guilds/123/panels");   // any /api/v1 dashboard route
+await c.account.guild().request("GET", "/panels");      // relative to /guilds/{guildId}
+```
+
 ## Tools API
 
 Every tool in the catalog is a typed camelCase method:

@@ -6,6 +6,8 @@ import { Tools } from "./tools.js";
 export interface ConciergeOptions {
   /** REST API key (`conc_...`). Falls back to CONCIERGE_API_KEY. */
   apiKey?: string;
+  /** Account token (`cpat_...`) for dashboard routes (`account.*`). Falls back to CONCIERGE_ACCOUNT_TOKEN. */
+  accountToken?: string;
   /** MCP key for the Tools API. Falls back to CONCIERGE_MCP_KEY. */
   mcpKey?: string;
   /** Discord server ID. Falls back to CONCIERGE_GUILD_ID. */
@@ -31,6 +33,7 @@ export type PeakHour = { dayOfWeek: number; hour: number; count: number };
 export class Concierge {
   readonly apiKey?: string;
   readonly mcpKey?: string;
+  readonly accountToken?: string;
   readonly guildId: string;
   readonly http: HttpOptions;
   readonly tools: Tools;
@@ -38,8 +41,9 @@ export class Concierge {
   constructor(opts: ConciergeOptions = {}) {
     this.apiKey = opts.apiKey ?? env("CONCIERGE_API_KEY");
     this.mcpKey = opts.mcpKey ?? env("CONCIERGE_MCP_KEY");
-    const guildId = opts.guildId ?? env("CONCIERGE_GUILD_ID");
-    if (!guildId) throw new ConciergeError("guildId is required (or set CONCIERGE_GUILD_ID)");
+    this.accountToken = opts.accountToken ?? env("CONCIERGE_ACCOUNT_TOKEN");
+    const guildId = opts.guildId ?? env("CONCIERGE_GUILD_ID") ?? (this.accountToken ? "" : undefined);
+    if (guildId === undefined) throw new ConciergeError("guildId is required (or set CONCIERGE_GUILD_ID)");
     this.guildId = guildId;
     this.http = {
       baseUrl: opts.baseUrl ?? env("CONCIERGE_BASE_URL") ?? "https://api.conciergetickets.net",
@@ -52,12 +56,45 @@ export class Concierge {
 
   private async rest<R>(path: string, init: RequestInit2 = {}): Promise<R> {
     if (!this.apiKey) throw new ConciergeError("apiKey is required for REST calls (or set CONCIERGE_API_KEY)");
+    if (!this.guildId) throw new ConciergeError("guildId is required (or set CONCIERGE_GUILD_ID)");
     const res = await request(this.http, `/api/v1/ext/${encodeURIComponent(this.guildId)}${path}`, {
       ...init,
       headers: { Authorization: `Bearer ${this.apiKey}`, Accept: "application/json", ...init.headers },
     });
     return (await parseBody(res)) as R;
   }
+  /** Dashboard route call with the account token. `path` is relative to /api/v1. */
+  private async dash<R>(method: string, path: string, body?: unknown, query?: Q): Promise<R> {
+    if (!this.accountToken) throw new ConciergeError("accountToken is required for account calls (or set CONCIERGE_ACCOUNT_TOKEN)");
+    const res = await request(this.http, `/api/v1${path.startsWith("/") ? path : `/${path}`}`, {
+      method, body, query,
+      headers: { Authorization: `Bearer ${this.accountToken}`, Accept: "application/json" },
+    });
+    return (await parseBody(res)) as R;
+  }
+
+  /** Account-token (`cpat_`) access: acts as the dashboard user on every dashboard route. */
+  readonly account = {
+    me: () => this.dash<Record<string, unknown>>("GET", "/auth/me"),
+    guilds: () => this.dash<Record<string, unknown>[]>("GET", "/auth/guilds"),
+    tokens: {
+      list: () => this.dash<Record<string, unknown>[]>("GET", "/auth/tokens"),
+      /** The returned `token` is shown only once. */
+      create: (name: string) => this.dash<{ id: string; name: string; token: string; prefix: string; createdAt: string }>("POST", "/auth/tokens", { name }),
+      revoke: (id: string) => this.dash<void>("DELETE", `/auth/tokens/${this.id(id)}`),
+    },
+    /** Any dashboard route, e.g. `request("GET", "/guilds/123/panels")`. */
+    request: <R = unknown>(method: string, path: string, body?: unknown, query?: Q) => this.dash<R>(method, path, body, query),
+    /** Guild-scoped helper: `guild().request("GET", "/panels")` hits /guilds/{guildId}/panels. Defaults to the client's guildId. */
+    guild: (guildId: string = this.guildId) => {
+      if (!guildId) throw new ConciergeError("guildId is required (pass it or set CONCIERGE_GUILD_ID)");
+      return {
+        request: <R = unknown>(method: string, path: string, body?: unknown, query?: Q) =>
+          this.dash<R>(method, `/guilds/${this.id(guildId)}${path.startsWith("/") ? path : `/${path}`}`, body, query),
+      };
+    },
+  };
+
   private get = <R>(path: string, query?: Q) => this.rest<R>(path, { query });
   private id = (s: string) => encodeURIComponent(s);
 
